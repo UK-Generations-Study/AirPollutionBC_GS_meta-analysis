@@ -353,7 +353,10 @@ covariates <- clean_cohort %>%
     Menopause_cat = factor(Menopause, 
                            levels = 0:1, 
                            labels = c("Premenopausal", "Postmenopausal")),
-    
+    #Keeping just at study entry
+    MenopauseStudyEntry_cat = factor(Menopause, 
+                           levels = 0:1, 
+                           labels = c("Premenopausal", "Postmenopausal")),
     # Menopause age
     Men_broad = case_when(
       is.na(R1menopause) | R1menopause %in% c(8, 10) ~ NA, # not know or questionnaire not completed

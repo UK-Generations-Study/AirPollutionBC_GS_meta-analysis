@@ -1,0 +1,870 @@
+---
+title: "Air Pollution GS analysis"
+author: "ZR"
+format: 
+  html:
+    toc: true
+    toc-depth: 5
+    embed-resources: false
+    grid:
+      sidebar-width: 300px
+      body-width: 1500px
+      margin-width: 300px
+      gutter-width: 1.5rem
+editor:
+  mode: source
+execute:
+  echo: false
+  warning: false
+---
+
+These are the final figures for the air pollution analysis
+
+Setting up
+
+Workspace:
+
+```{r}
+#| warning: false
+#| echo: false
+
+# Setting up the workspace 
+if(Sys.getenv("RSTUDIO") == '1' & !knitr::is_html_output()) { # If using Rstudio and not rendering
+  setwd(dirname(rstudioapi::getActiveDocumentContext()$path))
+} else if(Sys.getenv("RSTUDIO") != '1'){ # If using Rscript
+  initial.options <- commandArgs(trailingOnly = FALSE)
+  file.arg.name <- "--file="
+  script.name <- sub(file.arg.name, "", initial.options[grep(file.arg.name, initial.options)])
+  script.basename <- dirname(script.name)
+  setwd(file.path(getwd(), script.basename))
+}
+```
+
+Packages:
+
+```{r}
+#| warning: false
+#| echo: false
+
+library(dplyr)
+library(rmarkdown)
+library(tinytex)
+library(tidyverse)
+library(haven)
+library(purrr)
+library(survival)
+library(htmltools)
+library(latticeExtra)
+library(sqldf)
+library(labelled)
+library(survminer)
+library(stringr)
+library(aod)
+library(clubSandwich)
+library(Hmisc)
+library(knitr)
+library(muhaz)
+library(ggplot2)
+library(rlang)
+library(gt)
+library(gtsummary)
+library(broom)
+library(webshot2)
+library(patchwork)
+library(zoo)
+library(lubridate)
+library(slider)
+library(jsonlite)
+
+```
+
+Functions:
+
+```{r}
+#| warning: false
+#| echo: false
+# Bring in the functions
+
+source("GS_analysis/Script/Function_LoadRDSData.R")
+source("GS_analysis/Script/Function_DataManagement.R")
+source("GS_analysis/Script/Function_Covariate.R")
+source("GS_analysis/Script/Function_InteractionMenopause.R")
+source("GS_analysis/Script/Function_FinalFigures.R")
+source("GS_analysis/Script/Function_extractcox.R")
+source("GS_analysis/Script/ProportionalHazards.R")
+source("GS_analysis/Script/CleanCovariates_NAincluded.R")
+source("GS_analysis/Script/CleanExposure.R")
+```
+
+Data
+
+```{r}
+#| warning: false
+#| echo: false
+
+data_airpollution <- read_csv("R:/Shared/GENERATIONS/GeoLinkages/GS_Expanse_ForAnalysis.csv")
+data_realyears <- read_csv("R:/Shared/GENERATIONS/Event_Years/RDSTrueYear.csv")
+data_carstairs <- read_csv("R:/Shared/GENERATIONS/GeoLinkages/For_Air_Pollution_Analysis/GS_carstairs2001.csv")
+data_england <- read_csv("R:/Shared/GENERATIONS/GeoLinkages/BoundaryLine_OrdnanceSurvey/Region.csv")
+data_newcancer <- fromJSON("R:\\Shared\\GENERATIONS\\_JSON_Data\\v20260123\\CancerSummary.json")
+```
+
+Building the cohort and cleaning the covariates
+
+```{r}
+#| warning: false
+#| echo: false
+
+# Decide cancer of interest:
+# This analysis is focused on breast cancer 
+select_cancer <- "breast_cancer"
+
+# set if cancer is first ever any cancer (YES) - no previous cancers of any type (except NMSC)
+# or first of its type (NO) -there may be previous diagnosis of other cancer (except NMSC)
+first_ever <- "YES"
+
+source("GS_analysis/Script/Cohort_Build.R")
+
+
+# Cleaning the data 
+clean_covariates <- cleancovariates (base, data_realyears, data_carstairs, data_england)
+complete_cohort <- cleanexposure(data_airpollution, clean_covariates)
+
+complete_cohort <- complete_cohort %>%
+  filter(
+    !is.na(BMI)
+  ) %>% # Do not include those who have missing BMI
+  filter(
+    !is.na(avgP25)
+  )
+```
+
+Analysis set up
+
+
+```{r}
+#| warning: false
+#| echo: false
+
+# Time lag definitions
+
+complete_cohort <- complete_cohort %>%
+  mutate(
+    meno_age_est = as.numeric(meno_age_est)
+  )
+
+complete_cohort_2lag <- complete_cohort %>%
+  mutate(
+    age_start365 = age_start365 + 730
+  ) %>%
+  filter(
+    c_age365 > age_start365
+  )
+
+complete_cohort_5lag <- complete_cohort %>%
+  mutate(
+    age_start365 = age_start365 + 1825
+  ) %>%
+  filter(
+    c_age365 > age_start365
+  )
+
+```
+
+
+Full Cohort
+
+```{r}
+#| label: Full Cohort Analysis
+#| warning: false
+#| echo: false
+source("GS_analysis/Script/TimeSplit_Menopause.R")
+source("GS_analysis/Script/Point_Avg_CoxRegression.R")
+
+# No Time lagS
+all_results <- avg_nolag_clean %>%
+  mutate(
+    Subtype = case_when(
+      Model == "C" ~ "Fully Adjusted", 
+      TRUE ~ "ERROR"
+    ), 
+    Model = "Final_Model", 
+    CI_upper = Upper_CI, 
+    CI_lower = Lower_CI, 
+    Pval = `p-value`, 
+    Exposure = case_when(
+      Variable == "PM2.5" ~ "PM 2.5", 
+      Variable == "PM10" ~ "PM 10", 
+      TRUE ~ "ERROR"
+    ), 
+    Wald_pval = NA_real_
+  ) %>%
+  select(Model, Subtype, HR, CI_lower, CI_upper, Pval,Wald_pval, Exposure)
+```
+
+
+Subtypes
+```{r}
+#| label: Subtype Analysis
+#| warning: false
+#| echo: false
+
+# Menopausal results
+
+cohort_mensplit_nolag_changed <- cohort_mensplit %>%
+  mutate(
+    avgP25 = avgP25/10,
+    avgP10 = avgP10/10,
+    pointP25 = pointP25/10,
+    pointP10 = pointP10/10
+  )
+
+source("GS_analysis/Script/Menopause_applied_avg_nolag.R")
+
+# Using Lunn McNeil methods
+
+source("GS_analysis/Script/LunnMcNeil.R")
+source("GS_analysis/Script/LunnMcNeil_applied.R")
+
+subtype <- rbind(all_results, lunnmcneil_results, all_men_results, all_carstairs) %>%
+  mutate(
+    Subtype = case_when(
+      Subtype == "Fully Adjusted" ~ " ",
+      Subtype == "pos" ~ "Oestrogen Receptor(ER) Positive Cancer", 
+      Subtype == "neg" ~ "Oestrogen Receptor(ER) Negative Cancer", 
+      Subtype == "unk" ~ "Unknown", 
+      Subtype == "screen" ~ "Screen Detected Cancer", 
+      Subtype == "noscreen" ~ "Non Screen Detected Cancer", 
+      Subtype == "invasive" ~ "Invasive Breast Cancer", 
+      Subtype == "dcis" ~ "DCIS Breast Cancer",
+      Subtype == "pre" ~ "Premenopausal Women", 
+      Subtype == "post" ~ "Postmenopausal Women", 
+      Subtype == "1 (most)" ~ "Carstairs Index Quintile 1 (most deprived)", 
+      Subtype == "5 (least)" ~ "Carstairs Index Quintile 5 (least deprived)", 
+      TRUE ~ Subtype
+    ), 
+    Model = case_when(
+      Model == "Final_Model" ~ "Overall Association", 
+      Model == "ER_Status" ~ "Oestrogen Receptor (ER) Status", 
+      Model == "Screen_Detected" ~ "Mode of Detection", 
+      Model == "Invasive_DCIS" ~ "Invasiveness", 
+      Model == "Menopausal_Status" ~ "Menopausal Status", 
+      Model == "Carstairs Index" ~ "Socioeconomic Status",
+      TRUE ~ Model
+    )
+  )
+```
+
+Sensitivity Analysis
+```{r}
+#| label: Sensitivity Analysis
+#| warning: false
+#| echo: false
+
+source("GS_analysis/Script/QuantifyingBias.R")
+# PM10
+beta   <- P10_C$coefficients["I(avgP10/10)"]
+se     <- sqrt(vcov(P10_C)["I(avgP10/10)", "I(avgP10/10)"])
+quantifybias_P10 <- measurementerror_quantification(beta, se) %>%
+  mutate(
+    Model = "PM 10"
+  )
+
+# PM2.5
+beta   <- P25_C$coefficients["I(avgP25/10)"]
+se     <- sqrt(vcov(P25_C)["I(avgP25/10)", "I(avgP25/10)"])
+quantifybias_P25 <- measurementerror_quantification(beta, se)%>%
+  mutate(
+    Model = "PM 2.5"
+  )
+
+sensitivity_expansemodel <- rbind(quantifybias_P25, quantifybias_P10) %>%
+  mutate(
+    Covariate = "All", 
+    `P-value` = NA_real_
+  )
+
+source("GS_analysis/Script/SensitivityAnalysis_DataClean.R")
+
+sensitivity_all <- bind_rows(
+  sensitivity_point$P10_sensitivity, sensitivity_point$P25_sensitivity,
+  
+  sensitivity_2lag$P10_sensitivity, sensitivity_2lag$P25_sensitivity, 
+  sensitivity_5lag$P10_sensitivity, sensitivity_5lag$P25_sensitivity,
+  
+  sensitivity_household$P10_sensitivity,sensitivity_household$P25_sensitivity,
+  
+  sensitivity_neversmokers$P10_sensitivity,sensitivity_neversmokers$P25_sensitivity,
+
+  sensitivity_unadjusted$P10_sensitivity, sensitivity_unadjusted$P25_sensitivity, 
+  sensitivity_matchyear$P10_sensitivity, sensitivity_matchyear$P25_sensitivity, 
+  sensitivity_BMI$P10_sensitivity, sensitivity_BMI$P25_sensitivity, 
+  sensitivity_Carstairs$P10_sensitivity, sensitivity_Carstairs$P25_sensitivity, 
+  sensitivity_Smoking$P10_sensitivity, sensitivity_Smoking$P25_sensitivity, 
+  sensitivity_Alcohol$P10_sensitivity, sensitivity_Alcohol$P25_sensitivity, 
+  sensitivity_Educ$P10_sensitivity, sensitivity_Educ$P25_sensitivity, 
+  sensitivity_Parity$P10_sensitivity, sensitivity_Parity$P25_sensitivity, 
+  sensitivity_1Birth$P10_sensitivity, sensitivity_1Birth$P25_sensitivity, 
+  sensitivity_HRT$P10_sensitivity, sensitivity_HRT$P25_sensitivity, 
+  sensitivity_Meno$P10_sensitivity, sensitivity_Meno$P25_sensitivity, 
+  sensitivity_expansemodel
+  )
+
+
+```
+
+
+
+# Supp Table 1: Breast Cancer Description
+
+```{r}
+#| label: Table 1
+#| warning: false
+#| echo: false
+
+PM25 <- continuous_covar(complete_cohort, avgP25, "PM2.5 (mean (SD))") %>%
+  mutate(
+    Subcategories = "PM 2.5"
+  )
+PM10 <- continuous_covar(complete_cohort, avgP10, "PM10 (mean (SD))")%>%
+  mutate(
+    Subcategories = "PM 10"
+  )
+
+Exposure <- bind_rows(PM25, PM10) %>%
+  mutate(
+    covariate = "Exposure"
+  )
+
+
+nolag <- covariate(complete_cohort, bc_nolag) %>%
+  mutate(
+    covariate = "Full Cohort"
+  )
+
+outcome <- bind_rows(nolag) %>%
+  mutate(
+    Cases = case_when(
+      Subcategories == 0 ~ 0, 
+      TRUE ~ Cases
+    ),
+    Subcategories = case_when(
+      Subcategories == 1 ~ "Breast cancer cases", 
+      Subcategories == 0 ~ "Non-event", 
+      TRUE ~ "ERROR"
+    )
+  )
+
+exp <- covariate(complete_cohort, avgP25) %>%
+  mutate(
+    covariate = "Exposure"
+  )
+
+age <- covariate(complete_cohort, AgeEntry_cat)%>%
+  mutate(
+    covariate = "Age at study entry, years"
+  )
+yearofentry <- covariate(complete_cohort, matchyear_cat)%>%
+  mutate(
+    covariate = "Year of study entry"
+  )
+
+carstairs <- covariate(complete_cohort, Carstairs_quint)%>%
+  mutate(
+    covariate = "Carstairs deprivation index quintiles at study entry*"
+  )
+bmi <- covariate(complete_cohort, BMI_cat)%>%
+  mutate(
+    covariate = "Body mass index (BMI)"
+  )
+smoking <- covariate(complete_cohort, Smoking_cat)%>%
+  mutate(
+    covariate = "Smoking status"
+  )
+alcohol <- covariate(complete_cohort, Alcohol_cat)%>%
+  mutate(
+    covariate = "Alcohol intake"
+  )
+education <- covariate(complete_cohort, Educ_cat)%>%
+  mutate(
+    covariate = "Highest attained education"
+  )
+
+parity <- covariate(complete_cohort, Parity_cat)%>%
+  mutate(
+    covariate = "Parity"
+  )
+
+agefirstbirth <- covariate(complete_cohort, Birth1_age_cat)%>%
+  mutate(
+    covariate = "Age at first birth, years"
+  )
+HRT <- covariate(complete_cohort, HRT_cat)%>%
+  mutate(
+    covariate = "Menopausal hormone therapy (MHT) use"
+  )
+meno <- covariate(complete_cohort, Menopause_cat)%>%
+  mutate(
+    covariate = "Menopause status at study entry", 
+    Subcategories = case_when(
+      is.na(Subcategories) ~ "Unknown", 
+      TRUE ~ Subcategories
+    )
+  )
+ER <- covariate(complete_cohort, ER_cat)%>%
+  mutate(
+    covariate = "Oestrogen Receptor (ER) status for invasive breast cancer cases"
+  ) %>%
+  filter(
+    Subcategories != "Nonevent"
+  )
+
+SCREEN <- covariate(complete_cohort, screen_detected_cat)%>%
+  mutate(
+    covariate = "Mode of detection for women undergoing mammography screening"
+  )%>%
+  filter(
+    Subcategories != "Nonevent"
+  ) %>%
+  mutate(
+    Subcategories = case_when(
+      Subcategories == "Unknown" ~ "Not applicable", 
+      TRUE ~ Subcategories
+    )
+  )
+
+INVDCIS <- covariate(complete_cohort, inv_dcis_cat)%>%
+  mutate(
+    covariate = "Breast cancer invasiveness"
+  )%>%
+  filter(
+    Subcategories != "Nonevent"
+  )
+
+Region <- covariate(complete_cohort, Region)%>%
+  mutate(
+    covariate = "UK Nation"
+  )
+
+
+supptable1 <- bind_rows(outcome, Region, HRT, INVDCIS, ER, SCREEN) %>%
+  mutate(
+      Cases = paste0(format(Cases, big.mark = ",")),
+      `Person Years` = paste0(format(`Person Years`, big.mark = ","))
+  )
+
+supptable1_tbl <- supptable1 %>%
+    group_by(covariate) %>%
+    gt(rowname_col = NULL) %>%
+    # Center everything
+    cols_align(
+      align = "center",
+      columns = everything()
+    ) %>%
+    # Bold the column headers
+    tab_style(
+      style = cell_text(weight = "bold"),
+      locations = cells_column_labels()
+    ) %>%
+    # Style the group headers (time_lag)
+    tab_style(
+      style = list(
+        cell_text(weight = "bold"),
+        cell_fill(color = "lightgray"),
+        cell_borders(sides = "top"),
+        cell_borders(sides = "bottom")
+      ),
+      locations = cells_row_groups(groups = everything())
+    ) %>%
+    # Add title
+    tab_header(
+      title = "Supplementary Table 1: Generations Study Cohort Breast Cancer Description")
+    
+
+supptable1_tbl
+
+ tmp <- tempfile(fileext = ".docx")
+gtsave(supptable1_tbl, tmp)
+file.copy(tmp, "GS_analysis/Figures/supptable1.docx", overwrite = TRUE)
+```
+
+# Table 1: Baseline Characteristics Description
+```{r}
+table1 <- bind_rows(age, yearofentry, bmi, smoking, alcohol, education, carstairs, meno, parity, agefirstbirth, HRT ) %>%
+  mutate(
+      Cases = paste0(format(Cases, big.mark = ",")),
+      `Person Years` = paste0(format(`Person Years`, big.mark = ","))
+  )
+
+table1_tbl <- table1 %>%
+  group_by(covariate) %>%
+  gt(rowname_col = NULL) %>%
+    cols_move_to_start(
+    columns = c(Subcategories, `Count (%)`, Cases, `Person Years`)
+  ) %>%
+    sub_missing(
+    columns = c(Subcategories, `Count (%)`, Cases, `Person Years`),
+    missing_text = "-"
+  ) %>%
+    cols_align(
+    align   = "center",
+    columns = everything()
+  ) %>%
+    cols_align(
+    align   = "left",
+    columns = Subcategories
+  ) %>%
+    tab_style(
+    style     = cell_text(weight = "bold"),
+    locations = cells_column_labels()
+  ) %>%
+    tab_style(
+    style = list(
+      cell_text(weight = "bold"),
+      cell_fill(color = "lightgray"),
+      cell_borders(sides = "top"),
+      cell_borders(sides = "bottom")
+    ),
+    locations = cells_row_groups(groups = everything())
+  ) %>%
+    tab_header(
+    title = "Table 1: Generations Study Cohort Baseline Data Description"
+  )
+
+table1_tbl
+
+tmp <- tempfile(fileext = ".docx")
+gtsave(table1_tbl, tmp)
+file.copy(tmp, "GS_analysis/Figures/table1.docx", overwrite = TRUE)
+```
+
+
+# Figure 2: Primary and Subtype analysis in the Generations Study for PM2.5 (Panel A) and PM 10(Panel B) and Breast Cancer Incidence. 
+
+All hazard ratios calculated per 10 ug/m3 of exposure. 
+
+
+## Panel A : PM 2.5
+
+```{r}
+#| label: Figure 2 pan A
+#| fig-align: center
+#| fig-width: 35
+#| fig-height: 16
+#| warning: false
+#| echo: false
+
+subtype_P25 <- subtype %>%
+  filter(
+    Exposure == "PM 2.5"
+  ) %>%
+  filter(
+    Subtype != "Unknown"
+  ) %>%
+  select(-Exposure)
+subtype_P25_plot <- subtype_plot(subtype_P25,
+         x_breaks = c(0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5),
+                                  base_size = 20)
+
+
+subtype_P25_plot_clean <- subtype_P25_plot 
+subtype_P25_plot_clean
+
+ggsave(
+  filename = "GS_analysis/Figures/PM25_subtype.png",
+  plot     = subtype_P25_plot_clean,
+  width    = 35,
+  height   = 16,
+  dpi      = 500,
+  bg       = "white", 
+  limitsize = FALSE
+)
+
+```
+
+
+## Panel B: PM 10  
+
+```{r}
+#| label: Figure 2 pan B
+#| fig-align: center
+#| fig-width: 35
+#| fig-height: 16
+#| warning: false
+#| echo: false
+#| out-width: "100%"
+#| fig-margin: !expr c(0, 0, 0, 0)
+
+subtype_P10 <- subtype %>%
+  filter(
+    Exposure == "PM 10"
+  ) %>%
+  filter(
+    Subtype != "Unknown"
+  ) %>%
+  select(-Exposure)
+subtype_P10_plot <- subtype_plot(subtype_P10,
+                                 x_breaks = c(0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5),
+                                  base_size = 18)
+
+subtype_P10_plot_clean <- subtype_P10_plot
+
+subtype_P10_plot_clean
+
+ggsave(
+  filename = "GS_analysis/Figures/PM10_subtype.png",
+  plot     = subtype_P10_plot_clean,
+  width    = 35,
+  height   = 16,
+  dpi      = 500,
+  bg       = "white", 
+  limitsize = FALSE
+)
+
+```
+
+
+# Supplementary Figure 1: Sensitivity analysis on the primary outcome in the Generations Study for PM2.5 (Panel A) and PM 10(Panel B) and Breast Cancer Incidence. 
+All hazard ratios calculated per 10 ug/m3 of exposure.
+
+## Panel A: PM 2.5 
+
+
+```{r}
+#| label: Supp Fig 1 panel A
+#| fig-align: center
+#| fig-width: 25
+#| fig-height: 16
+#| warning: false
+#| echo: false
+#| out-width: "100%"
+#| fig-margin: !expr c(0, 0, 0, 0)
+
+sensitivity_P25_clean <- sensitivity_all %>%
+  filter(
+    Model == "PM 2.5"
+    )%>%
+  select(-Model) %>%
+  mutate(
+    Model = `Bias Adjustment`, 
+    Subtype = Covariate, 
+    Pval = `P-value`, 
+    CI_lower = `Lower CI`, 
+    CI_upper = `Upper CI`
+  ) %>%
+  select(
+    Model, Subtype, HR, CI_lower, CI_upper, Pval
+  )
+  
+sensitivity_P25_plot <- subtype_plot(sensitivity_P25_clean, 
+                                     show_wald = FALSE,
+                                     x_breaks = c(0.1, 0.5, 1.0, 1.25, 1.5),
+                                     base_size = 35)
+sensitivity_P25_plot
+
+ggsave(
+  filename = "GS_analysis/Figures/PM25_sensitivity.png",
+  plot     = sensitivity_P25_plot,
+  width    = 25,
+  height   = 16,
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+
+## Panel B: PM 10 
+
+```{r}
+#| label: Supp Fig 1 panel B
+#| fig-align: center
+#| fig-width: 25
+#| fig-height: 16
+#| warning: false
+#| echo: false
+#| out-width: "100%"
+#| fig-margin: !expr c(0, 0, 0, 0)
+
+sensitivity_P10_clean <- sensitivity_all %>%
+  filter(
+    Model == "PM 10"
+    )%>%
+  select(-Model) %>%
+  mutate(
+    Model = `Bias Adjustment`, 
+    Subtype = Covariate, 
+    Pval = `P-value`, 
+    CI_lower = `Lower CI`, 
+    CI_upper = `Upper CI`
+  ) %>%
+  select(
+    Model, Subtype, HR, CI_lower, CI_upper, Pval
+  )
+  
+sensitivity_P10_plot <- subtype_plot(sensitivity_P10_clean, 
+                                     show_wald = FALSE,
+                                     x_breaks = c(0.1, 0.5, 1.0, 1.25, 1.5),
+                                     base_size = 35)
+sensitivity_P10_plot
+
+ggsave(
+  filename = "GS_analysis/Figures/PM10_sensitivity.png",
+  plot     = sensitivity_P10_plot,
+  width    = 25,
+  height   = 16,
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+
+
+
+# Supplementary Table 3: Primary and subtype analysis in the Generations Study for PM2.5 and PM10 and breast cancer incidence. 
+
+All hazard ratios calculated per 10 ug/m3 of exposure. For Primary Analysis, Model A adjusted for year of entry into the study; Model B adjusted for A + individual (BMI, smoking, alcohol, education) and small level socioeconomic status (Carstairs Index); Model C adjusted for B + reproductive risk factors (parity, age at first birth, HRT, and menopausal status updated throughout follow up)
+
+
+```{r}
+#| label: Supp Table 4 pan A
+#| fig-align: center
+#| fig-width: 20
+#| fig-height: 20
+#| warning: false
+#| echo: false
+
+subtype_clean <- subtype%>%
+  mutate(
+    `HR (95% CI)` = sprintf(
+      "%.2f (%.2f–%.2f)", HR, CI_lower, CI_upper
+    ), 
+    Pval = round(Pval, 3), 
+    Wald_pval = round(Wald_pval, 3)
+  ) %>%
+  select(Model, Subtype,`HR (95% CI)`, Pval, Wald_pval, Exposure) %>%
+  tidyr::pivot_wider(
+    names_from = Exposure,
+    values_from = c(`HR (95% CI)`, Pval, Wald_pval)
+  ) %>%
+  filter(
+    #Subtype != "Unknown"
+  )
+
+subtype_clean %>%
+  gt(groupname_col = "Model") %>%
+  tab_header(
+    title = "Subtype Analysis"
+  ) %>%
+  tab_spanner(
+    label = "PM 10",
+    columns = c(`HR (95% CI)_PM 10`, `Pval_PM 10`, `Wald_pval_PM 10`)
+  ) %>%
+  tab_spanner(
+    label = "PM 2.5",
+    columns = c(`HR (95% CI)_PM 2.5`, `Pval_PM 2.5`, `Wald_pval_PM 2.5`)
+  ) %>%
+  cols_label(
+    `HR (95% CI)_PM 10` = "HR (95% CI)",
+    `Pval_PM 10` = "P-value",
+    `HR (95% CI)_PM 2.5` = "HR (95% CI)",
+    `Pval_PM 2.5` = "P-value", 
+    `Wald_pval_PM 2.5` = "Wald P-value", 
+    `Wald_pval_PM 10` = "Wald P-value"
+  )
+```
+
+
+# Supplementary Table 4: Sensitivity analysis on the primary outcome in the Generations Study for PM2.5 and PM 10 and Breast Cancer Incidence. 
+All hazard ratios calculated per 10 ug/m3 of exposure.
+
+
+```{r}
+#| label: Supp Table 5 
+#| fig-align: center
+#| fig-width: 20
+#| fig-height: 20
+#| warning: false
+#| echo: false
+
+sensitivity_all_clean <- sensitivity_all%>%
+  mutate(
+    `HR (95% CI)` = sprintf(
+      "%.2f (%.2f–%.2f)", HR, `Lower CI`, `Upper CI`
+    )
+  ) %>%
+  select(`Bias Adjustment`, Covariate, Model, `HR (95% CI)`, `P-value`) %>%
+  tidyr::pivot_wider(
+    names_from = Model,
+    values_from = c(`HR (95% CI)`, `P-value`)
+  )
+
+sensitivity_all_clean %>%
+  gt(groupname_col = "Bias Adjustment") %>%
+  tab_header(
+    title = "Sensitivity Analysis"
+  ) %>%
+  tab_spanner(
+    label = "PM 10",
+    columns = c(`HR (95% CI)_PM 10`, `P-value_PM 10`)
+  ) %>%
+  tab_spanner(
+    label = "PM 2.5",
+    columns = c(`HR (95% CI)_PM 2.5`, `P-value_PM 2.5`)
+  ) %>%
+  cols_label(
+    `HR (95% CI)_PM 10` = "HR (95% CI)",
+    `P-value_PM 10` = "P-value",
+    `HR (95% CI)_PM 2.5` = "HR (95% CI)",
+    `P-value_PM 2.5` = "P-value"
+  )
+```
+
+
+# Extra
+
+
+## E-Values
+```{r}
+source("GS_analysis/Script/BiasAssessment.R")
+
+all_evalues
+```
+
+## Proportional Hazards
+```{r}
+fullcohort <- proportionalhazards(complete_cohort, cohort_mensplit)
+fullcohort %>%
+separate(model, into = c("Pollutant", "Model"), sep = "_") %>%
+  gt(rowname_col = "Pollutant") %>%
+  cols_label(Model = "Category")%>%
+  tab_header(
+    title = "Full Cohort Proportional Hazards"
+  )
+
+premen <- cohort_mensplit %>%
+  filter(
+    menobandf == "premenopausal"
+  )
+premen_ph <- proportionalhazards(premen, premen)
+premen_ph %>%
+separate(model, into = c("Pollutant", "Model"), sep = "_") %>%
+  gt(rowname_col = "Pollutant") %>%
+  cols_label(Model = "Category")%>%
+  tab_header(
+    title = "Premenopausal Proportional Hazards"
+  )
+
+postmen <- cohort_mensplit %>%
+  filter(
+    menobandf == "postmenopausal"
+  )
+postmen_ph <- proportionalhazards(postmen, postmen)
+postmen_ph %>%
+separate(model, into = c("Pollutant", "Model"), sep = "_") %>%
+  gt(rowname_col = "Pollutant") %>%
+  cols_label(Model = "Category")%>%
+  tab_header(
+    title = "Postmenopausal Proportional Hazards"
+  )
+```
+

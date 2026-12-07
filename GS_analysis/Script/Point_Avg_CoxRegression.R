@@ -48,3 +48,17 @@ avg_nolag_clean <- avg_nolag %>%
     Model, Variable, exp_definition, Exposure, Menopausal_status, `HR (95% CI)`, `p-value`, Outcome, HR, Lower_CI, Upper_CI
   )
 
+
+# By SD for PM2.5
+
+# sd(complete_cohort$avgP2, na.rm = TRUE)
+
+P25_bySD <- coxph(
+  Surv(tstart, tstop, outcome) ~ I(avgP25 / 1.82) + matchyear_cat + BMI + Carstairs_quint  +Smoking_cat+Alcohol_cat+Educ_cat+Parity_cat+Birth1_age_cat+HRT_cat+menobandf + cluster(TCode),
+  data = cohort_mensplit
+)
+
+P25_bySD_clean <- extract_cox(P25_bySD, "P25_bySD", "P25")
+
+
+

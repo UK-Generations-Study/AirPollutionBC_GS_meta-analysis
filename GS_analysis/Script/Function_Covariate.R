@@ -21,11 +21,11 @@ covariate <- function(dataset, covar) {
       Total = n(),
       Cases = sum(bc_nolag),
       `Person Years` = sum(p_years),
-      `Rate per 1,000` = (Cases/`Person Years`) * 1000,
-      mean_PM25  = mean(avgP25, na.rm = TRUE),
-      sd_PM25    = sd(avgP25, na.rm = TRUE),
-      mean_PM10  = mean(avgP10, na.rm = TRUE),
-      sd_PM10    = sd(avgP10, na.rm = TRUE),
+      # `Rate per 1,000` = (Cases/`Person Years`) * 1000,
+      # mean_PM25  = mean(avgP25, na.rm = TRUE),
+      # sd_PM25    = sd(avgP25, na.rm = TRUE),
+      # mean_PM10  = mean(avgP10, na.rm = TRUE),
+      # sd_PM10    = sd(avgP10, na.rm = TRUE),
       .groups = "drop"
     ) %>%
     mutate(
@@ -40,28 +40,28 @@ covariate <- function(dataset, covar) {
       covariate = covariate_name,
       `Count (%)` = Total,
       `Person Years` = round(`Person Years`, 2),
-      `Rate per 1,000` = round(`Rate per 1,000`, 2), 
-      
-      mean_PM25 = round(mean_PM25, 2), 
-      sd_PM25 = round(sd_PM25, 2), 
-      
-      mean_PM10 = round(mean_PM10, 2), 
-      sd_PM10 = round(sd_PM10, 2), 
-      
-      
-      `PM2.5 mean(SD)` = paste0(
-        round(mean_PM25, 2),
-        " (",
-        round(sd_PM25, 2),
-        ")"
-      ),
-      
-      `PM10 mean(SD)` = paste0(
-        round(mean_PM10, 2),
-        " (",
-        round(sd_PM10, 2),
-        ")"
-      )
+      # `Rate per 1,000` = round(`Rate per 1,000`, 2), 
+      # 
+      # mean_PM25 = round(mean_PM25, 2), 
+      # sd_PM25 = round(sd_PM25, 2), 
+      # 
+      # mean_PM10 = round(mean_PM10, 2), 
+      # sd_PM10 = round(sd_PM10, 2), 
+      # 
+      # 
+      # `PM2.5 mean(SD)` = paste0(
+      #   round(mean_PM25, 2),
+      #   " (",
+      #   round(sd_PM25, 2),
+      #   ")"
+      # ),
+      # 
+      # `PM10 mean(SD)` = paste0(
+      #   round(mean_PM10, 2),
+      #   " (",
+      #   round(sd_PM10, 2),
+      #   ")"
+      # )
     ) %>%
     select(
       covariate,
