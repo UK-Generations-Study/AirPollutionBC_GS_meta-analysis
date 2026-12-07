@@ -410,7 +410,7 @@ HRT <- covariate(complete_cohort, HRT_cat)%>%
   mutate(
     covariate = "Menopausal hormone therapy (MHT) use"
   )
-meno <- covariate(cohort_mensplit, Menopause_cat)%>%
+meno <- covariate(complete_cohort, Menopause_cat)%>%
   mutate(
     covariate = "Menopause status at study entry", 
     Subcategories = case_when(
